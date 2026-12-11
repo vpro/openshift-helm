@@ -1,4 +1,4 @@
-= docker image with helm, used in gitlab ci/cd
+= docker image with helm, oc and kubectl, used in gitlab ci/cd
 
 == Running locally
 
@@ -6,7 +6,31 @@ You'll need:
 
 - HARBOR credentials in `~/conf/harbor.properties` for chart registry
 - A ~/.kube/config with credentials for openshift
-- A ~/ .docker/config.json with credientiasl for docker registery
+- A ~/.docker/config.json with credentials for the docker registry
+
+`helm.sh` uses the image `ghcr.io/vpro/openshift-helm:main`; set `HELM_IMAGE` to use another one.
+
+== Configuration
+
+The scripts read these environment variables (e.g. from `job.env` in the working directory):
+
+|===
+|Variable |Default |Meaning
+
+|`OS_ENV` |`test` |environment to deploy to (`prod` uses `OC_CONTEXT_PROD`, otherwise `OC_CONTEXT_TEST`)
+|`OS_PROJECT` |`poms` |openshift project prefix, the project is `$OS_PROJECT-$OS_ENV`
+|`OS_APPLICATIONS` / `DEPLOY_APPLICATIONS` | |comma separated directories to deploy; empty means the root directory
+|`OS_STORAGE_TYPE` |`ocs-storagecluster-ceph-rbd` |storage class passed to the chart
+|`CHART_PROJECT_NAME` |`openshift-chart` |chart to use (`openshift-chart` for stateful sets, `openshift-chart-deployment` for deployments)
+|`CHART_VERSION` |`3.10` |version of the chart
+|`REGISTRY` / `HELM_REPO` |`registry.npohosting.nl` / `oci://$REGISTRY/poms` |where the chart is pulled from
+|`HARBOR_USER` / `HARBOR_PASSWORD` | |credentials for the registry
+|`TRACE` |`false` |when `true`, also run `helm template --debug`
+|`TZ` |`Europe/Amsterdam` |time zone of the container
+|===
+
+For each application directory, `<dir>/helm/values.yaml` and then `<dir>/helm/values-$OS_ENV.yaml` are used (the latter overrides),
+and `<dir>/helm/config[-$OS_ENV]` and `<dir>/helm/configMaps[-$OS_ENV]` are copied into the chart.
 
 Then it can be used like so
 [source, bash]

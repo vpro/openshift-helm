@@ -35,14 +35,11 @@ login_oc() {
 
   if [ "$KUBECONFIG" != "" ]; then
      echo "Fixing permissions on $KUBECONFIG"
-     chmod 700 $KUBECONFIG # avoid warning about permissions (https://gitlab.com/gitlab-org/gitlab/-/issues/363057)
+     chmod 600 "$KUBECONFIG" # avoid warning about permissions (https://gitlab.com/gitlab-org/gitlab/-/issues/363057)
   fi
 
-   # - Make sure we are oc logged in.
-  #   using KUBECONFIG and CONTEXT
-  # - We selected the desired project $OS_PROJECT-$OS_ENV
-  # - The variable VALUES is resolved to a comma separated list of relevant values.yaml files
-  #   The first argument can be a sub directory
+  # - Make sure we are oc logged in, using KUBECONFIG and CONTEXT
+  # - Select the desired project $OS_PROJECT-$OS_ENV
   echo "Using helm $(helm version)"
   oc config use-context $CONTEXT
   oc project $OS_PROJECT-$OS_ENV
@@ -52,42 +49,15 @@ login_oc() {
 echo "Defining setup_oc_helm function"
 
 setup_oc_helm() {
- DIR=$1
-
  echo "Logging in $HARBOR_USER to registry : $REGISTRY"
- echo  $HARBOR_PASSWORD | helm registry login $REGISTRY --username $HARBOR_USER --password-stdin
+ printf '%s' "$HARBOR_PASSWORD" | helm registry login "$REGISTRY" --username "$HARBOR_USER" --password-stdin
 
  echo "Pulling chart '$HELM_REPO' '$CHART_PROJECT_NAME' '$CHART_VERSION'"
- helm pull $HELM_REPO/$CHART_PROJECT_NAME \
-   --version $CHART_VERSION \
+ # helm pull --untar refuses to overwrite a directory left by an earlier run
+ rm -rf "./$CHART_PROJECT_NAME"
+ helm pull "$HELM_REPO/$CHART_PROJECT_NAME" \
+   --version "$CHART_VERSION" \
    --untar
-
- VALUESA=()
- if [ "$DIR" != "" ] ; then
-   if [ -e ./$DIR/helm/values-$OS_ENV.yaml ]; then
-      VALUESA+=("./$DIR/helm/values-$OS_ENV.yaml")
-   else
-      echo "No ./$DIR/helm/values-$OS_ENV.yaml found"
-   fi
-   if [ -e ./$DIR/helm/values.yaml ]; then
-      VALUESA+=("./$DIR/helm/values.yaml")
-   else
-       echo "No ./$DIR/helm/values.yaml found"
-   fi
- fi
- if [ -e ./values-$OS_ENV.yaml ]; then
-    VALUESA+=("./values-$OS_ENV.yaml")
- else
-    echo "No ./values-$OS_ENV.yaml found"
- fi
-
- if [ -e ./values.yaml ]; then
-    VALUESA+=(./values.yaml)
- else
-    echo "No ./values.yaml found"
- fi
- export VALUES
- VALUES=$(printf '%s\n' "$(IFS=,; printf '%s' "${VALUESA[*]}")")
 }
 
 # deploys application using helm
@@ -105,12 +75,6 @@ deploy_application() {
     exit $exit_code
   fi
 
-
-  if [[ -z $OS_STORAGE_TYPE && $CHART_PROJECT_NAME = 'openshift-chart' ]]; then
-    echo "Variable 'OS_STORAGE_TYPE' should not be empty for stateful set deployments ($CHART_PROJECT_NAME)"
-    echo "Choose either 'gp2' (old projects) or 'ocs-storagecluster-ceph-rbd' (new projects)"
-    exit 1
-  fi
 
   echo "Deploying \"$OS_APPLICATION\" v \"$PROJECT_VERSION\" to \"$OS_PROJECT-$OS_ENV\""
 
@@ -150,47 +114,42 @@ deploy_application() {
     cp -Rv $DIR/helm/configMaps-$OS_ENV/* $CHART_PROJECT_NAME/configMaps
   fi
 
-  export VALUES=()
-  if [ -e ./$DIR/helm/values-$OS_ENV.yaml ]; then
-    export VALUES=("./$DIR/helm/values-$OS_ENV.yaml")
-  else
-    echo "No ./$DIR/helm/values-$OS_ENV.yaml found"
-  fi
-  if [ -e ./$DIR/helm/values.yaml ]; then
-    if [ -z "$VALUES" ]; then
-      export VALUES=./$DIR/helm/values.yaml
+  # values.yaml first, so values-$OS_ENV.yaml can override it
+  local values_args=()
+  local values_file
+  for values_file in "./$DIR/helm/values.yaml" "./$DIR/helm/values-$OS_ENV.yaml"; do
+    if [ -e "$values_file" ]; then
+      values_args+=(--values "$values_file")
     else
-       export VALUES=./$DIR/helm/values.yaml,$VALUES
+      echo "No $values_file found"
     fi
-  else
-    echo "No ./$DIR/helm/values.yaml found"
-  fi
-  echo value files: $VALUES
+  done
+  echo "value files: ${values_args[*]}"
 
 
   if [ "$TRACE" = 'true' ] ; then
     echo Calling helm template --debug
     helm template  $OS_APPLICATION-$OS_ENV \
     --debug  \
-    --values $VALUES \
+    "${values_args[@]}" \
     --set application.project=$OS_PROJECT \
     --set application.name=$OS_APPLICATION \
     --set application.storage_type=$OS_STORAGE_TYPE \
     --set container.image=$IMAGE \
     --set application.environment=$OS_ENV \
-    ./$CHART_PROJECT_NAME --version $CHART_VERSION
+    "./$CHART_PROJECT_NAME"
   fi
 
   echo "Helm upgrade $OS_APPLICATION-$OS_ENV $IMAGE"
   helm upgrade --install $OS_APPLICATION-$OS_ENV \
     --history-max 3 \
-    --values $VALUES \
+    "${values_args[@]}" \
     --set application.project=$OS_PROJECT \
     --set application.name=$OS_APPLICATION \
     --set application.storage_type=$OS_STORAGE_TYPE \
     --set container.image=$IMAGE \
     --set application.environment=$OS_ENV \
-    ./$CHART_PROJECT_NAME --version $CHART_VERSION
+    "./$CHART_PROJECT_NAME"
 
 
   if [ $CHART_PROJECT_NAME = 'openshift-chart' ] ; then

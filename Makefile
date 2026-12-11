@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := docker
+.PHONY: help docker explore mmdocker mmpush
 TAG := $(shell git symbolic-ref -q --short HEAD || git describe --tags --exact-match)
-IMAGE := vpro/openshift-helm:$(TAG)
+IMAGE := ghcr.io/vpro/openshift-helm:$(TAG)
 MMIMAGE:=mmbase/openshift-helm:$(TAG)
 
 help:     ## Show this help.
@@ -21,5 +22,5 @@ mmdocker: ## build image locally for upload in docker.io/mmbase
 	docker buildx  build --platform linux/amd64  -t $(MMIMAGE) .
 
 
-mmpush:
+mmpush: ## push the docker.io/mmbase image
 	docker image push $(MMIMAGE)
